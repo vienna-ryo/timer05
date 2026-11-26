@@ -1,0 +1,656 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="時計タイマー">
+<meta name="theme-color" content="#0c0f13">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=3">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=3">
+<link rel="manifest" href="manifest.json?v=3">
+<title>横画面 時計＆タイマー</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap">
+<style>
+/* Layout: iPhone 17 横画面（874×402pt）基準。数字は幅いっぱい＋縦に最大1.2倍まで伸ばす。操作は上（切替・表示設定）と下（タイマー操作）、5秒触らないと消える */
+:root{
+  --bg:#0c0f13;
+  --panel:#161a20;
+  --line:#262c35;
+  --fg:#ece6da;
+  --muted:#7b8390;
+  --accent:#f0a23a;
+  --alert:#ff5b4f;
+  --shadow:rgb(0 0 0 / .45);
+  --f-num:"Barlow Condensed","Roboto Condensed","Arial Narrow",sans-serif;
+  --f-ui:"Noto Sans JP","Hiragino Sans","Yu Gothic",system-ui,sans-serif;
+  color-scheme:dark;
+}
+:root.light{
+  --bg:#f3f5f8;
+  --panel:#ffffff;
+  --line:#d3d8e0;
+  --fg:#12161c;
+  --muted:#5f6773;
+  --accent:#c97408;
+  --alert:#d9302a;
+  --shadow:rgb(20 30 45 / .18);
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{height:100%;background:var(--bg);touch-action:manipulation;-webkit-text-size-adjust:100%}
+body{
+  height:100%;margin:0;overflow:hidden;
+  padding-left:max(16px,env(safe-area-inset-left,0px));
+  padding-right:max(16px,env(safe-area-inset-right,0px));
+  padding-block:0;
+  background:var(--bg);color:var(--fg);
+  font-family:var(--f-ui);
+  -webkit-user-select:none;user-select:none;
+  -webkit-touch-callout:none;
+  touch-action:manipulation;
+  -webkit-tap-highlight-color:transparent;
+}
+body.idle{cursor:none}
+
+/* ---- アプリ本体（縦画面のまま横表示にするときは90°回転） ---- */
+#app{
+  --sa-t:env(safe-area-inset-top,0px);
+  --sa-b:env(safe-area-inset-bottom,0px);
+  --sa-l:env(safe-area-inset-left,0px);
+  --sa-r:env(safe-area-inset-right,0px);
+  --side-l:max(14px,var(--sa-l));
+  --side-r:max(14px,var(--sa-r));
+  position:fixed;top:0;left:0;z-index:1;
+  width:var(--vw,100vw);height:var(--vh,100vh);
+  overflow:hidden;background:var(--bg);
+}
+#app.rot-cw,#app.rot-ccw{width:var(--vh,100vh);height:var(--vw,100vw);transform-origin:0 0}
+#app.rot-cw{
+  --sa-t:env(safe-area-inset-right,0px);
+  --sa-b:env(safe-area-inset-left,0px);
+  --sa-l:env(safe-area-inset-top,0px);
+  --sa-r:env(safe-area-inset-bottom,0px);
+  transform:rotate(90deg) translateY(-100%);
+}
+#app.rot-ccw{
+  --sa-t:env(safe-area-inset-left,0px);
+  --sa-b:env(safe-area-inset-right,0px);
+  --sa-l:env(safe-area-inset-bottom,0px);
+  --sa-r:env(safe-area-inset-top,0px);
+  transform:rotate(-90deg) translateX(-100%);
+}
+.keep{position:fixed;left:0;top:0;width:1px;height:1px;opacity:.01;pointer-events:none;z-index:0}
+
+/* ---- 中央 ---- */
+.stage{
+  position:absolute;inset:0;
+  display:grid;place-items:center;
+  padding:var(--sa-t) var(--side-r) var(--sa-b) var(--side-l);
+}
+.view{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0}
+.num{
+  font-family:var(--f-num);font-weight:700;
+  font-variant-numeric:tabular-nums;
+  font-size:100px;line-height:.8;white-space:nowrap;
+  color:var(--fg);
+  transform-origin:50% 50%;
+}
+.num .c{color:var(--accent);position:relative;top:-.05em;margin:0 .01em}
+.num .end{display:inline-block;font-family:var(--f-ui);font-weight:700;line-height:1.05;letter-spacing:.04em}
+.num .ann{color:var(--accent)}
+.date{
+  font-size:clamp(13px,4.2vmin,20px);font-weight:700;letter-spacing:.08em;
+  color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums;
+}
+.status{font-size:clamp(13px,4vmin,20px);font-weight:700;letter-spacing:.12em;color:var(--muted);white-space:nowrap}
+body.running .status,body.idle .status{display:none}
+.prog{align-self:stretch;height:4px;background:var(--line);border-radius:2px;overflow:hidden}
+.prog i{display:block;height:100%;width:100%;background:var(--accent);transform-origin:left;transition:transform .25s linear}
+.presets{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;padding-top:6px}
+body.running .presets,body.idle .presets{display:none}
+.chip{
+  all:unset;cursor:pointer;
+  padding:6px 13px;border-radius:999px;
+  border:1px solid var(--line);color:var(--fg);
+  font-size:14px;font-weight:500;white-space:nowrap;
+}
+.chip[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);font-weight:700}
+body.ringing #timerNum{color:var(--alert)}
+body.ringing .prog i{background:var(--alert)}
+@media (prefers-reduced-motion:no-preference){
+  body.ringing #timerNum{animation:flash 1s steps(2,jump-none) infinite}
+}
+@keyframes flash{50%{opacity:.25}}
+
+/* ---- 上下の操作バー ---- */
+.bar,.ctrl{
+  position:absolute;left:0;right:0;z-index:2;
+  padding-left:var(--side-l);padding-right:var(--side-r);
+  display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;
+  transition:opacity .4s ease;
+}
+.bar{top:0;padding-top:calc(8px + var(--sa-t))}
+.ctrl{bottom:0;padding-bottom:calc(8px + var(--sa-b))}
+body.idle .bar,body.idle .ctrl{opacity:0;pointer-events:none}
+.bar > .seg{grid-column:1;justify-self:start}
+.mini{grid-column:2;justify-self:center}
+.tools{grid-column:3;justify-self:end;display:flex;align-items:center;gap:6px}
+#app.narrow .bar{grid-template-columns:auto 1fr;row-gap:6px}
+#app.narrow .mini{grid-column:2;justify-self:end}
+#app.narrow .tools{grid-column:1 / -1;justify-self:stretch;justify-content:flex-start;flex-wrap:wrap}
+#resetBtn{grid-column:1;justify-self:start}
+.cluster{grid-column:2;display:flex;align-items:center;gap:6px}
+#app.narrow .ctrl{grid-template-columns:1fr;justify-items:center;gap:6px}
+#app.narrow #resetBtn{grid-column:1;grid-row:2;justify-self:center}
+#app.narrow .cluster{grid-column:1;grid-row:1}
+
+.seg{
+  display:inline-flex;padding:3px;
+  background:var(--panel);border:1px solid var(--line);border-radius:999px;
+}
+.seg button{
+  all:unset;cursor:pointer;
+  padding:7px 15px;border-radius:999px;
+  font-size:14px;font-weight:700;color:var(--muted);
+  white-space:nowrap;text-align:center;
+}
+.seg button[aria-pressed="true"]{background:var(--fg);color:var(--bg)}
+.mini{
+  font-family:var(--f-num);font-size:22px;font-weight:700;
+  font-variant-numeric:tabular-nums;color:var(--accent);
+  white-space:nowrap;
+}
+.mini small{font-family:var(--f-ui);font-size:12px;color:var(--muted);margin-right:6px;letter-spacing:.06em}
+.btn{
+  all:unset;cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  padding:8px 13px;border-radius:12px;
+  background:var(--panel);border:1px solid var(--line);
+  font-size:14px;font-weight:500;color:var(--fg);white-space:nowrap;
+  font-variant-numeric:tabular-nums;
+}
+.btn:active,.seg button:active,.chip:active{transform:translateY(1px)}
+.btn.primary{
+  min-width:6.5em;padding:9px 22px;
+  background:var(--accent);border-color:var(--accent);
+  color:var(--bg);font-weight:700;font-size:15px;
+}
+body.ringing .btn.primary{background:var(--alert);border-color:var(--alert)}
+.btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.btn .dot{width:8px;height:8px;border-radius:50%;background:var(--line);box-shadow:inset 0 0 0 1.5px var(--muted)}
+#awakeBtn.on{border-color:var(--accent);color:var(--accent);font-weight:700}
+#awakeBtn.on .dot{background:var(--accent);box-shadow:none}
+.seg button:focus-visible,.btn:focus-visible,.chip:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* ---- 案内メッセージ ---- */
+.toast{
+  position:absolute;z-index:4;left:50%;top:calc(64px + var(--sa-t));
+  transform:translateX(-50%);
+  width:min(460px,calc(100% - var(--side-l) - var(--side-r)));
+  padding:12px 16px;border-radius:14px;
+  background:var(--panel);border:1px solid var(--line);
+  box-shadow:0 12px 32px var(--shadow);
+  font-size:14px;line-height:1.7;text-align:center;
+}
+.toast span{display:inline-block}
+.toast b{color:var(--accent)}
+</style>
+
+</head>
+<body>
+<div id="app">
+<main class="stage" id="stage">
+  <section class="view" id="clockView">
+    <div class="num" id="clockNum">12<span class="c">:</span>00<span class="c">:</span>00</div>
+    <div class="date" id="clockDate">2026年11月26日（木）</div>
+  </section>
+
+  <section class="view" id="timerView" hidden>
+    <div class="status" id="status">セット</div>
+    <div class="num" id="timerNum">05<span class="c">:</span>00</div>
+    <div class="prog" aria-hidden="true"><i id="progBar"></i></div>
+    <div class="presets" id="presets"></div>
+  </section>
+</main>
+
+<header class="bar" id="bar">
+  <div class="seg" role="group" aria-label="表示切り替え">
+    <button id="tabClock" type="button" aria-pressed="true">時計</button>
+    <button id="tabTimer" type="button" aria-pressed="false">タイマー</button>
+  </div>
+  <span class="mini" id="mini" hidden><small>タイマー</small><span id="miniVal">05:00</span></span>
+  <div class="tools">
+    <div class="seg" role="group" aria-label="画面の向き">
+      <button id="orPort" type="button" aria-pressed="true">縦</button>
+      <button id="orLand" type="button" aria-pressed="false">横</button>
+    </div>
+    <button class="btn" id="flipBtn" type="button" hidden>反転</button>
+    <div class="seg" role="group" aria-label="明るさ">
+      <button id="thDark" type="button" aria-pressed="true">ダーク</button>
+      <button id="thLight" type="button" aria-pressed="false">ライト</button>
+    </div>
+    <button class="btn" id="awakeBtn" type="button" aria-pressed="true"><i class="dot"></i><span id="awakeLabel">常時点灯 ON</span></button>
+    <button class="btn" id="fsBtn" type="button">全画面</button>
+  </div>
+</header>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<footer class="ctrl" id="ctrl" hidden>
+  <button class="btn" type="button" id="resetBtn">リセット</button>
+  <div class="cluster">
+    <button class="btn" type="button" data-adj="-60000" id="m60">−1分</button>
+    <button class="btn" type="button" data-adj="-10000" id="m10">−10秒</button>
+    <button class="btn primary" type="button" id="mainBtn">スタート</button>
+    <button class="btn" type="button" data-adj="10000" id="p10">＋10秒</button>
+    <button class="btn" type="button" data-adj="60000" id="p60">＋1分</button>
+  </div>
+</footer>
+</div>
+
+<script>
+(function(){
+  const $ = id => document.getElementById(id);
+  const body = document.body;
+  const store = {
+    get(k,d){ try{ const v = localStorage.getItem(k); return v===null ? d : JSON.parse(v); }catch(e){ return d; } },
+    set(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+  };
+  const pad = n => String(n).padStart(2,'0');
+  const colon = '<span class="c">:</span>';
+  const WEEK = ['日','月','火','水','木','金','土'];
+  const MAX = 99*3600*1000;
+  const IDLE_MS = 5000;     // 触らずにこの時間が経つとボタンを隠す
+  const ANN_MS = 3000;      // 「残り○分」を出しておく時間
+  const MAX_STRETCH = 1.2;  // 数字を縦に伸ばす上限（倍）
+
+  /* ---------- ピンチ拡大・ダブルタップ拡大を無効化（iPhone Safari） ---------- */
+  ['gesturestart','gesturechange','gestureend'].forEach(t=>{
+    document.addEventListener(t, e=>e.preventDefault(), {passive:false});
+  });
+  document.addEventListener('touchmove', e=>{ if(e.touches.length>1) e.preventDefault(); }, {passive:false});
+
+  /* ---------- 状態 ---------- */
+  let mode = store.get('mode','clock');
+  let setMs = store.get('setMs', 5*60*1000);
+  let state = 'idle';              // idle | running | paused | done
+  let remain = setMs, total = setMs, endAt = 0;
+  let annText = '', annUntil = 0, lastAnn = 0;
+
+  /* ---------- 数字を画面いっぱいに合わせる（幅に合わせてから縦に伸ばす） ---------- */
+  let fitKey = '';
+  function fit(){
+    const clock = mode==='clock';
+    const view = clock ? $('clockView') : $('timerView');
+    const num  = clock ? $('clockNum')  : $('timerNum');
+    const st = $('stage'), cs = getComputedStyle(st);
+    const pt = parseFloat(cs.paddingTop), pb = parseFloat(cs.paddingBottom);
+    const W = st.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    let H = st.clientHeight - pt - pb;
+    if(!body.classList.contains('idle')){
+      const top = $('bar').offsetHeight - pt;
+      const bot = clock ? 0 : $('ctrl').offsetHeight - pb;
+      H -= 2*Math.max(top, bot) + 6;
+    }
+    const gap = parseFloat(getComputedStyle(view).rowGap) || 0;
+    let other = 0;
+    for(const c of view.children){
+      if(c===num || getComputedStyle(c).display==='none') continue;
+      other += c.offsetHeight + gap;
+    }
+    num.style.transform = ''; num.style.margin = '';
+    num.style.fontSize = '100px';
+    const w = num.scrollWidth, h = num.offsetHeight;
+    if(!w || !h) return;
+    const avail = Math.max(20, H - other);
+    const size = Math.max(24, Math.floor(Math.min((W*0.985)/w, avail/h) * 100));
+    num.style.fontSize = size + 'px';
+    const hh = h*size/100;
+    const cap = num.querySelector('.end') ? 1.1 : MAX_STRETCH;
+    const k = Math.max(1, Math.min(cap, avail/hh));
+    if(k > 1.01){
+      num.style.transform = 'scaleY(' + k.toFixed(3) + ')';
+      num.style.margin = ((k-1)*hh/2).toFixed(1) + 'px 0';
+    }
+  }
+  function refit(force){
+    const ann = state==='running' && Date.now()<annUntil ? annText : '';
+    const key = [mode, state, ann, $('timerNum').classList.contains('long'),
+                 body.classList.contains('idle'), $('app').className, innerWidth, innerHeight].join('|');
+    if(force || key!==fitKey){ fitKey = key; fit(); }
+  }
+
+  /* ---------- 時計 ---------- */
+  function renderClock(now){
+    $('clockNum').innerHTML = pad(now.getHours()) + colon + pad(now.getMinutes()) + colon + pad(now.getSeconds());
+    $('clockDate').textContent =
+      now.getFullYear()+'年'+(now.getMonth()+1)+'月'+now.getDate()+'日（'+WEEK[now.getDay()]+'）';
+  }
+
+  /* ---------- タイマー ---------- */
+  function fmt(sec){
+    const h = Math.floor(sec/3600), m = Math.floor(sec%3600/60), s = sec%60;
+    return h>0 ? { html: h+colon+pad(m)+colon+pad(s), long:true,  text:h+':'+pad(m)+':'+pad(s) }
+               : { html: pad(m)+colon+pad(s),         long:false, text:pad(m)+':'+pad(s) };
+  }
+  function currentRemain(){
+    return state==='running' ? Math.max(0, endAt - Date.now()) : remain;
+  }
+  function show(el, html){
+    if(el.dataset.v !== html){ el.innerHTML = html; el.dataset.v = html; }
+  }
+  function renderTimer(){
+    const el = $('timerNum');
+    const annOn = state==='running' && Date.now()<annUntil;
+    let f;
+    if(state==='done'){
+      f = { long:false, text:'おわり' };
+      show(el, '<span class="end">おわり</span>');
+      $('progBar').style.transform = 'scaleX(1)';
+    }else{
+      const r = currentRemain();
+      f = fmt(Math.ceil(r/1000));
+      if(annOn){ show(el, '<span class="end ann">'+annText+'</span>'); f = { long:false, text:annText }; }
+      else show(el, f.html);
+      $('progBar').style.transform = 'scaleX('+(total>0 ? Math.min(1,r/total) : 0)+')';
+    }
+    el.classList.toggle('long', f.long);
+    $('miniVal').textContent = f.text;
+    $('status').textContent =
+      {idle:'セット',running:'残り',paused:'一時停止中',done:'おわり'}[state];
+    $('mainBtn').textContent =
+      {idle:'スタート',running:'一時停止',paused:'再開',done:'止める'}[state];
+    body.classList.toggle('running', state==='running' || state==='done');
+    body.classList.toggle('ringing', state==='done');
+    $('mini').hidden = !(mode==='clock' && state!=='idle');
+    document.querySelectorAll('.chip').forEach(c=>{
+      c.setAttribute('aria-pressed', String(state==='idle' && +c.dataset.ms===setMs));
+    });
+    refit(false);
+  }
+
+  /* 1分を超える設定のとき、1分ごとに「残り○分」 */
+  function checkAnnounce(){
+    if(state!=='running') return;
+    const sec = Math.ceil((endAt - Date.now())/1000);
+    if(sec>0 && sec%60===0 && sec*1000 < total && sec!==lastAnn){
+      lastAnn = sec;
+      annText = '残り' + (sec/60) + '分';
+      annUntil = Date.now() + ANN_MS;
+    }
+  }
+
+  function start(){
+    ensureAudio();
+    if(state==='done'){ stopRing(); state='idle'; remain=setMs; total=setMs; }
+    else if(state==='running'){ remain = Math.max(0,endAt-Date.now()); state='paused'; annUntil=0; }
+    else if(remain>0){
+      if(state==='idle') lastAnn = 0;
+      endAt = Date.now()+remain; state='running';
+    }
+    renderTimer(); poke();
+  }
+  function reset(){
+    stopRing(); state='idle'; remain=setMs; total=setMs; annUntil=0; lastAnn=0; renderTimer(); poke();
+  }
+  function adjust(d){
+    if(state==='done') return;
+    if(state==='running'){
+      const r = Math.min(MAX, Math.max(0, endAt-Date.now()+d));
+      endAt = Date.now()+r; total = Math.max(r, total+d);
+    }else{
+      remain = Math.min(MAX, Math.max(0, remain+d));
+      if(state==='idle'){ setMs = remain; total = remain; store.set('setMs',setMs); }
+      else total = Math.max(remain, total+d);
+    }
+    renderTimer();
+  }
+  function setPreset(ms){
+    stopRing(); state='idle'; setMs=ms; remain=ms; total=ms; annUntil=0; lastAnn=0;
+    store.set('setMs',ms); renderTimer();
+  }
+
+  /* プリセット */
+  [[30,'30秒'],[60,'1分'],[180,'3分'],[300,'5分'],[600,'10分'],[900,'15分'],[1800,'30分'],[3600,'1時間']].forEach(([sec,label])=>{
+    const b = document.createElement('button');
+    b.type='button'; b.className='chip'; b.id='preset'+sec;
+    b.dataset.ms = String(sec*1000);
+    b.textContent = label;
+    b.addEventListener('click', ()=>setPreset(sec*1000));
+    $('presets').appendChild(b);
+  });
+
+  /* ---------- アラーム音 ---------- */
+  let ac = null, ringIv = null, ringStop = null;
+  function ensureAudio(){
+    try{
+      if(!ac) ac = new (window.AudioContext||window.webkitAudioContext)();
+      if(ac.state==='suspended') ac.resume();
+    }catch(e){}
+  }
+  function beep(){
+    if(!ac) return;
+    const t = ac.currentTime;
+    [0,.2,.4].forEach(d=>{
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type='sine'; o.frequency.value = 880;
+      g.gain.setValueAtTime(.0001,t+d);
+      g.gain.exponentialRampToValueAtTime(.35,t+d+.015);
+      g.gain.exponentialRampToValueAtTime(.0001,t+d+.15);
+      o.connect(g); g.connect(ac.destination);
+      o.start(t+d); o.stop(t+d+.16);
+    });
+    try{ navigator.vibrate && navigator.vibrate([150,80,150]); }catch(e){}
+  }
+  function startRing(){
+    beep();
+    ringIv = setInterval(beep, 1500);
+    ringStop = setTimeout(()=>{ clearInterval(ringIv); ringIv=null; }, 60000);
+  }
+  function stopRing(){
+    clearInterval(ringIv); clearTimeout(ringStop); ringIv=null; ringStop=null;
+  }
+
+
+  /* ---------- ダーク／ライト ---------- */
+  function setTheme(t){
+    const light = t==='light';
+    store.set('theme', light ? 'light' : 'dark');
+    document.documentElement.classList.toggle('light', light);
+    $('thDark').setAttribute('aria-pressed', String(!light));
+    $('thLight').setAttribute('aria-pressed', String(light));
+    const m = document.querySelector('meta[name="theme-color"]');
+    if(m) m.setAttribute('content', light ? '#f3f5f8' : '#0c0f13');
+  }
+  $('thDark').addEventListener('click', ()=>setTheme('dark'));
+  $('thLight').addEventListener('click', ()=>setTheme('light'));
+
+  /* ---------- 縦／横の切り替え ---------- */
+  let orient = store.get('orient','port');   // port | land
+  let flip = store.get('flip', false);
+  function applyOrient(){
+    const r = document.documentElement.style;
+    r.setProperty('--vw', innerWidth+'px');
+    r.setProperty('--vh', innerHeight+'px');
+    const portraitView = innerHeight > innerWidth;
+    const rotate = orient==='land' && portraitView;
+    const app = $('app');
+    app.classList.toggle('rot-cw',  rotate && !flip);
+    app.classList.toggle('rot-ccw', rotate && flip);
+    app.classList.toggle('narrow', (rotate ? innerHeight : innerWidth) < 600);
+    $('orPort').setAttribute('aria-pressed', String(orient==='port'));
+    $('orLand').setAttribute('aria-pressed', String(orient==='land'));
+    $('flipBtn').hidden = !rotate;
+    refit(true);
+  }
+  function setOrient(o){ orient = o; store.set('orient', o); applyOrient(); }
+  $('orPort').addEventListener('click', ()=>setOrient('port'));
+  $('orLand').addEventListener('click', ()=>setOrient('land'));
+  $('flipBtn').addEventListener('click', ()=>{ flip = !flip; store.set('flip', flip); applyOrient(); });
+
+  /* ---------- モード切り替え ---------- */
+  function setMode(m){
+    mode = m; store.set('mode',m);
+    $('clockView').hidden = m!=='clock';
+    $('timerView').hidden = m!=='timer';
+    $('ctrl').hidden = m!=='timer';
+    $('tabClock').setAttribute('aria-pressed', String(m==='clock'));
+    $('tabTimer').setAttribute('aria-pressed', String(m==='timer'));
+    renderClock(new Date());
+    renderTimer(); refit(true);
+  }
+  $('tabClock').addEventListener('click', ()=>setMode('clock'));
+  $('tabTimer').addEventListener('click', ()=>setMode('timer'));
+
+  /* ---------- タイマー操作 ---------- */
+  $('mainBtn').addEventListener('click', start);
+  $('resetBtn').addEventListener('click', reset);
+  document.querySelectorAll('[data-adj]').forEach(b=>{
+    b.addEventListener('click', ()=>adjust(+b.dataset.adj));
+  });
+  document.addEventListener('keydown', e=>{
+    if(e.key===' ' && mode==='timer'){ e.preventDefault(); start(); }
+    else if(e.key==='c') setMode('clock');
+    else if(e.key==='t') setMode('timer');
+    poke();
+  });
+
+  /* ---------- 案内メッセージ ---------- */
+  let toastT = null;
+  function showToast(html, ms){
+    $('toast').innerHTML = html; $('toast').hidden = false;
+    clearTimeout(toastT); toastT = setTimeout(()=>{ $('toast').hidden = true; }, ms || 8000);
+  }
+
+  /* ---------- 全画面 ---------- */
+  const standalone = navigator.standalone===true ||
+    (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+  const fsOK = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+  if(standalone && !fsOK) $('fsBtn').hidden = true;   // ホーム画面から起動中は、すでに全画面
+  $('fsBtn').addEventListener('click', ()=>{
+    if(!fsOK){
+      showToast('<span>iPhoneのSafariは、</span><span>ボタンでの全画面表示に</span><span>対応していません。</span><br>'+
+        '<span>共有ボタンの</span><span>「<b>ホーム画面に追加</b>」から</span><span>アイコンで起動すると、</span>'+
+        '<span>アドレスバーなしで</span><span>表示されます。</span>');
+      return;
+    }
+    const d = document, el = d.documentElement;
+    try{
+      if(d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+      else { const p = (el.requestFullscreen || el.webkitRequestFullscreen).call(el); if(p && p.catch) p.catch(()=>{}); }
+    }catch(e){}
+  });
+  const fsLabel = ()=>{ $('fsBtn').textContent = (document.fullscreenElement||document.webkitFullscreenElement) ? '全画面をやめる' : '全画面'; };
+  document.addEventListener('fullscreenchange', fsLabel);
+  document.addEventListener('webkitfullscreenchange', fsLabel);
+
+  /* ---------- 画面つけっぱなし：Wake Lock＋無音の動画ループ ---------- */
+  const KEEP_MP4 = 'data:video/mp4;base64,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';
+  let awakeOn = store.get('awake', true);
+  let lock = null, vid = null;
+  function getVid(){
+    if(!vid){
+      vid = document.createElement('video');
+      vid.setAttribute('playsinline',''); vid.setAttribute('muted','');
+      vid.muted = true; vid.loop = true;
+      vid.setAttribute('aria-hidden','true'); vid.className = 'keep';
+      vid.src = KEEP_MP4;
+      vid.addEventListener('playing', updAwake);
+      vid.addEventListener('pause', updAwake);
+      document.body.appendChild(vid);
+    }
+    return vid;
+  }
+  async function keepAwake(){
+    if(!awakeOn || document.visibilityState!=='visible') return;
+    try{
+      const v = getVid();
+      if(v.paused){ const pr = v.play(); if(pr && pr.catch) pr.catch(()=>{}); }
+    }catch(e){}
+    try{
+      if('wakeLock' in navigator && !lock){
+        lock = await navigator.wakeLock.request('screen');
+        lock.addEventListener('release', ()=>{ lock = null; updAwake(); });
+      }
+    }catch(e){}
+    updAwake();
+  }
+  function releaseAwake(){
+    try{ if(lock) lock.release(); }catch(e){}
+    lock = null;
+    if(vid){ try{ vid.pause(); }catch(e){} }
+  }
+  function isAwake(){ return !!lock || !!(vid && !vid.paused); }
+  function updAwake(){
+    const t = awakeOn ? '常時点灯 ON' : '常時点灯 OFF';
+    if($('awakeLabel').textContent !== t) $('awakeLabel').textContent = t;
+    $('awakeBtn').classList.toggle('on', awakeOn && isAwake());
+    $('awakeBtn').setAttribute('aria-pressed', String(awakeOn));
+    $('awakeBtn').title = !awakeOn ? 'iPhoneの自動ロックに従って画面が消えます'
+      : isAwake() ? '画面は消えません' : '画面をタップすると有効になります';
+  }
+  function setAwake(on){
+    awakeOn = on; store.set('awake', on);
+    if(on) keepAwake(); else releaseAwake();
+    updAwake();
+  }
+  $('awakeBtn').addEventListener('click', ()=>{
+    setAwake(!awakeOn);
+    showToast(awakeOn ? '<span>常時点灯 ON：</span><span>画面は自動で消えません</span>'
+                      : '<span>常時点灯 OFF：</span><span>iPhoneの自動ロックに従って</span><span>画面が消えます</span>', 3000);
+  });
+  document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible') keepAwake(); });
+
+  /* ---------- 5秒触らないとボタンを隠して全画面表示 ---------- */
+  let idleT = null;
+  function goIdle(){
+    body.classList.add('idle');
+    $('toast').hidden = true;
+    refit(true);
+  }
+  function poke(){
+    clearTimeout(idleT);
+    if(body.classList.contains('idle')){ body.classList.remove('idle'); refit(true); }
+    idleT = setTimeout(goIdle, IDLE_MS);
+  }
+  document.addEventListener('pointerdown', e=>{
+    poke(); ensureAudio();
+    keepAwake();
+  });
+  document.addEventListener('pointermove', e=>{ if(e.pointerType==='mouse') poke(); });
+
+  /* ---------- 画面サイズ変更・回転 ---------- */
+  addEventListener('resize', applyOrient);
+  addEventListener('orientationchange', ()=>setTimeout(applyOrient, 300));
+  if(document.fonts && document.fonts.ready) document.fonts.ready.then(()=>refit(true));
+
+  /* ---------- ループ ---------- */
+  function tick(){
+    if(state==='running' && Date.now()>=endAt){
+      state='done'; remain=0; annUntil=0;
+      if(mode!=='timer') setMode('timer');
+      startRing();
+    }
+    checkAnnounce();
+    renderClock(new Date());
+    renderTimer();
+    updAwake();
+  }
+  setTheme(store.get('theme','dark'));
+  setMode(mode === 'timer' ? 'timer' : 'clock');
+  applyOrient();
+  setAwake(awakeOn);
+  tick();
+  setInterval(tick, 200);
+  poke();
+})();
+</script>
+
+</body>
+</html>
